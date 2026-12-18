@@ -1,10 +1,38 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { tripService } from '../services/tripService';
 import { MapView } from '../components/MapView';
 import { StatsPanel } from '../components/StatsPanel';
 import { UploadModal } from '../components/UploadModal';
+import { TripFiltersBar } from '../components/TripFiltersBar';
 import type { Trip } from '../types';
+import {
+  DEFAULT_TRIP_FILTERS,
+  applyTripFilters,
+  formatDurationCompact,
+  getTripMetrics,
+  type QuickFilter,
+  type TripFilterState,
+  type TripMetrics,
+  type TripSortOption,
+} from '../utils/tripFilters';
+
+const QUICK_FILTER_BADGE: Partial<Record<QuickFilter, string>> = {
+  shortest: 'Shortest',
+  longest: 'Longest',
+  fastest: 'Fastest',
+  slowest: 'Slowest',
+};
+
+const QUICK_FILTER_SORT: Partial<Record<QuickFilter, TripSortOption>> = {
+  overspeed: 'overspeed_desc',
+  high_idling: 'idling_desc',
+  has_stops: 'stoppage_desc',
+  shortest: 'distance_asc',
+  longest: 'distance_desc',
+  fastest: 'max_speed_desc',
+  slowest: 'avg_speed_desc',
+};
 
 export const DashboardPage: React.FC = () => {
   const { user, logout } = useAuth();
@@ -13,6 +41,7 @@ export const DashboardPage: React.FC = () => {
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [filters, setFilters] = useState<TripFilterState>(DEFAULT_TRIP_FILTERS);
 
   const fetchTrips = async () => {
     try {
@@ -35,6 +64,56 @@ export const DashboardPage: React.FC = () => {
     fetchTrips();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const metricsMap = useMemo(() => {
+    const map = new Map<string, TripMetrics>();
+    for (const trip of trips) {
+      map.set(trip.id, getTripMetrics(trip));
+    }
+    return map;
+  }, [trips]);
+
+  const filteredTrips = useMemo(
+    () => applyTripFilters(trips, metricsMap, filters),
+    [trips, metricsMap, filters]
+  );
+
+  const handleQuickFilterClick = (quickFilter: QuickFilter) => {
+    const nextQuickFilter = filters.quickFilter === quickFilter && quickFilter !== 'all' ? 'all' : quickFilter;
+    const nextSortBy: TripSortOption =
+      nextQuickFilter === 'all' ? 'newest' : (QUICK_FILTER_SORT[nextQuickFilter] ?? filters.sortBy);
+    const nextFilters: TripFilterState = {
+      ...filters,
+      quickFilter: nextQuickFilter,
+      sortBy: nextSortBy,
+    };
+    setFilters(nextFilters);
+
+    // Automatically spotlight the winner when picking a single-result smart filter
+    if (
+      nextQuickFilter === 'shortest' ||
+      nextQuickFilter === 'longest' ||
+      nextQuickFilter === 'fastest' ||
+      nextQuickFilter === 'slowest'
+    ) {
+      const matches = applyTripFilters(trips, metricsMap, nextFilters);
+      if (matches.length > 0) {
+        setSelectedTripIds([matches[0].id]);
+        setActiveTripId(matches[0].id);
+      }
+    }
+  };
+
+  const handleResetFilters = () => {
+    setFilters(DEFAULT_TRIP_FILTERS);
+  };
+
+  const handleSelectVisible = () => {
+    if (filteredTrips.length === 0) return;
+    const visibleIds = filteredTrips.map((t) => t.id);
+    setSelectedTripIds(visibleIds);
+    setActiveTripId(visibleIds[0]);
+  };
 
   const handleUploadSuccess = (newTrip: Trip) => {
     setTrips(prev => [newTrip, ...prev]);
@@ -83,6 +162,7 @@ export const DashboardPage: React.FC = () => {
 
   const activeTrip = trips.find(t => t.id === activeTripId);
   const selectedTrips = trips.filter(t => selectedTripIds.includes(t.id));
+  const highlightBadge = QUICK_FILTER_BADGE[filters.quickFilter];
 
   return (
     <div className="dashboard-container">
@@ -103,9 +183,32 @@ export const DashboardPage: React.FC = () => {
           + Upload GPS Data
         </button>
 
+        {trips.length > 0 && (
+          <TripFiltersBar
+            filters={filters}
+            onChange={setFilters}
+            onQuickFilterClick={handleQuickFilterClick}
+            onReset={handleResetFilters}
+          />
+        )}
+
         <div className="trip-list-container">
-          <div style={{ fontSize: '0.8rem', textTransform: 'uppercase', color: 'var(--text-secondary)', marginBottom: '12px', fontWeight: 'bold', letterSpacing: '0.5px' }}>
-            My Trips ({trips.length})
+          <div className="trip-list-header">
+            <span className="trip-list-title">
+              {filteredTrips.length !== trips.length
+                ? `My Trips (${filteredTrips.length} of ${trips.length})`
+                : `My Trips (${trips.length})`}
+            </span>
+            {filteredTrips.length > 1 && (
+              <button
+                type="button"
+                className="trip-list-action"
+                onClick={handleSelectVisible}
+                title="Select all visible trips on the map"
+              >
+                Select all
+              </button>
+            )}
           </div>
           {loading ? (
             <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', textAlign: 'center', marginTop: '20px' }}>Loading trips...</div>
@@ -113,10 +216,18 @@ export const DashboardPage: React.FC = () => {
             <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem', textAlign: 'center', marginTop: '20px', padding: '0 10px' }}>
               No trips uploaded yet. Upload a CSV to get started!
             </div>
+          ) : filteredTrips.length === 0 ? (
+            <div className="trip-empty-filter">
+              <div>No trips match your current filters.</div>
+              <button type="button" className="filter-reset-link" onClick={handleResetFilters}>
+                Clear filters
+              </button>
+            </div>
           ) : (
-            trips.map((trip) => {
+            filteredTrips.map((trip) => {
               const isSelected = selectedTripIds.includes(trip.id);
               const isActive = activeTripId === trip.id;
+              const metrics = metricsMap.get(trip.id);
               
               return (
                 <div 
@@ -132,10 +243,41 @@ export const DashboardPage: React.FC = () => {
                     onClick={(e) => handleTripCheckboxToggle(trip.id, e)}
                   />
                   <div className="trip-item-info">
-                    <div className="trip-item-name" title={trip.name}>{trip.name}</div>
-                    <div className="trip-item-date">
-                      {new Date(trip.uploadDate).toLocaleDateString()} &bull; {trip.summary.totalDistance.toFixed(1)} km
+                    <div className="trip-item-top">
+                      <div className="trip-item-name" title={trip.name}>{trip.name}</div>
+                      {highlightBadge && (
+                        <span className="trip-badge highlight">{highlightBadge}</span>
+                      )}
                     </div>
+                    <div className="trip-item-date">
+                      {metrics ? metrics.effectiveDate.toLocaleDateString() : new Date(trip.uploadDate).toLocaleDateString()}
+                      {' '}&bull; {trip.summary.totalDistance.toFixed(1)} km
+                      {' '}&bull; {formatDurationCompact(trip.summary.totalDuration)}
+                    </div>
+                    {metrics && (
+                      <div className="trip-item-badges">
+                        {metrics.maxSpeed > 0 && (
+                          <span className="trip-badge speed" title="Top speed">
+                            Max {metrics.maxSpeed.toFixed(0)} km/h
+                          </span>
+                        )}
+                        {metrics.hasOverspeed && (
+                          <span className="trip-badge overspeed" title={`${metrics.overspeedCount} overspeed points (> 60 km/h)`}>
+                            Overspeed ({metrics.overspeedCount})
+                          </span>
+                        )}
+                        {trip.summary.stoppageDuration > 0 && (
+                          <span className="trip-badge stoppage" title="Stoppage time">
+                            Stop {formatDurationCompact(trip.summary.stoppageDuration)}
+                          </span>
+                        )}
+                        {trip.summary.idlingDuration > 0 && (
+                          <span className="trip-badge idling" title="Idling time">
+                            Idle {formatDurationCompact(trip.summary.idlingDuration)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -198,7 +340,7 @@ export const DashboardPage: React.FC = () => {
       {isUploadOpen && (
         <UploadModal 
           onClose={() => setIsUploadOpen(false)} 
-          onUploadSuccess={handleUploadSuccess} 
+          onUploadSuccess={handleUploadSuccess}
         />
       )}
     </div>

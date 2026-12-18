@@ -19,17 +19,37 @@ import { errorMiddleware } from './middlewares/errorMiddleware';
 import { createAuthRouter } from './routes/authRoutes';
 import { createTripRouter } from './routes/tripRoutes';
 import { ApiRoutes } from './enums/api-routes.enum';
+import { logger } from './logger/logger';
 
 // Load environment variables
 dotenv.config();
 
 const app: Express = express();
 
-const frontendUrl = process.env.FRONTEND_URL;
-app.use(cors({
-  origin: frontendUrl,
-  credentials:true
-}));
+const allowedOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+if (allowedOrigins.length === 0) {
+  logger.warn('FRONTEND_URL is not configured; cross-origin browser requests will be blocked.');
+}
+
+const corsOptions: cors.CorsOptions = {
+  origin: (origin, callback) => {
+    // Allow non-browser requests (no Origin header)
+    if (!origin) return callback(null, true);
+    const normalizedOrigin = origin.replace(/\/+$/, '');
+    if (allowedOrigins.includes(normalizedOrigin) || allowedOrigins.includes('*')) {
+      return callback(null, true);
+    }
+    return callback(null, false);
+  },
+  credentials: true,
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 app.use(express.json());
 

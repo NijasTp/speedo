@@ -22,7 +22,13 @@ export const SignupPage: React.FC = () => {
     } catch (err) {
       let errorMessage = 'Registration failed. Please try again.';
       if (axios.isAxiosError(err)) {
-        errorMessage = err.response?.data?.error || err.message;
+        if (err.code === 'ECONNABORTED') {
+          errorMessage = 'Request timed out. The server may be starting up or unreachable.';
+        } else if (!err.response) {
+          errorMessage = 'Unable to reach the server. Check that the backend is running and allows this origin (CORS).';
+        } else {
+          errorMessage = err.response.data?.error || err.message;
+        }
       } else if (err instanceof Error) {
         errorMessage = err.message;
       }
