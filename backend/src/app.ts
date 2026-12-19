@@ -25,31 +25,11 @@ import { logger } from './logger/logger';
 dotenv.config();
 
 const app: Express = express();
+app.use(cors({
+  origin: '*',
+}));
 
-const allowedOrigins = (process.env.FRONTEND_URL || '')
-  .split(',')
-  .map((origin) => origin.trim().replace(/\/+$/, ''))
-  .filter(Boolean);
-
-if (allowedOrigins.length === 0) {
-  logger.warn('FRONTEND_URL is not configured; cross-origin browser requests will be blocked.');
-}
-
-const corsOptions: cors.CorsOptions = {
-  origin: (origin, callback) => {
-    // Allow non-browser requests (no Origin header)
-    if (!origin) return callback(null, true);
-    const normalizedOrigin = origin.replace(/\/+$/, '');
-    if (allowedOrigins.includes(normalizedOrigin) || allowedOrigins.includes('*')) {
-      return callback(null, true);
-    }
-    return callback(null, false);
-  },
-  credentials: true,
-};
-
-app.use(cors(corsOptions));
-app.options('*', cors(corsOptions));
+app.options('*', cors());
 
 app.use(express.json());
 
